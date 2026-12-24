@@ -23,6 +23,28 @@ constexpr int PetCount = 5;
 enum class Music : uint8_t { None, Paused, Playing };
 enum class Sky : uint8_t { Sun, Cloud, Rain, Snow, Fog, Storm };
 
+// Decorations. None is always 0.
+enum class Rug : uint8_t { None, Round, Striped, Checkered };
+enum class Plant : uint8_t { None, Leafy, Cactus, Sunflower };
+enum class Poster : uint8_t { None, Mountains, Planet, Heartbeat };
+enum class Holiday : uint8_t { None, Winter, Halloween, Birthday };
+
+// Things that show up now and then, mostly in the window.
+enum class Surprise : uint8_t { None, ShootingStar, Plane, Balloon, Ufo, Cat };
+
+// What the pet is up to. PetBrain decides, Room draws.
+enum class Action : uint8_t { Stand, Walk, Window, Sit, Water, Record };
+enum class Carry : uint8_t { Nothing, Can, Record };
+struct Pose
+{
+  int x = 62;
+  int ground = 110;
+  int facing = 0; // -1 left, 1 right
+  int time = 0;   // frames since the action started
+  Action action = Action::Stand;
+  Carry carry = Carry::Nothing;
+};
+
 struct State
 {
   Pet pet = Pet::Buddy;
@@ -49,6 +71,15 @@ struct State
   uint32_t warm = 0xffc27a;
   const uint16_t *cover = nullptr; // 40x40, RGB565, or null
   uint32_t coverVersion = 0;       // change it whenever the cover changes
+
+  Rug rug = Rug::Round;
+  Plant plant = Plant::Leafy;
+  Poster poster = Poster::None;
+  Holiday holiday = Holiday::None;
+
+  Pose pose;
+  Surprise surprise = Surprise::None;
+  int surpriseTime = 0;
 };
 
 // The buffers: pixels is Width*Height and should be fast memory, background is
@@ -69,4 +100,5 @@ uint16_t coverLight(uint16_t color, int x, int y);
 std::string toFont(const std::string &utf8);
 
 Sky skyFromCode(int weatherCode);
+float daylight(float skyHour); // 0 at night, 1 at noon
 } // namespace Room

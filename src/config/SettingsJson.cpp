@@ -58,6 +58,12 @@ std::string SettingsJson::write(const SettingsData &s, bool withLocation)
       {"accent", s.accent},
       {"warm", s.warm},
       {"fullCover", s.fullCover},
+      {"rug", s.rug},
+      {"plant", s.plant},
+      {"poster", s.poster},
+      {"holidays", s.holidays},
+      {"birthMonth", s.birthMonth},
+      {"birthDay", s.birthDay},
       {"clock24", s.clock24},
       {"fahrenheit", s.fahrenheit},
       {"bedStart", s.bedStart},
@@ -85,6 +91,12 @@ bool SettingsJson::read(const std::string &text, SettingsData &settings)
       !readColor(data, "accent", s.accent) ||
       !readColor(data, "warm", s.warm) ||
       !readBool(data, "fullCover", s.fullCover) ||
+      !readInt(data, "rug", 0, 3, s.rug) ||
+      !readInt(data, "plant", 0, 3, s.plant) ||
+      !readInt(data, "poster", 0, 3, s.poster) ||
+      !readBool(data, "holidays", s.holidays) ||
+      !readInt(data, "birthMonth", 0, 12, s.birthMonth) ||
+      !readInt(data, "birthDay", 1, 31, s.birthDay) ||
       !readBool(data, "clock24", s.clock24) ||
       !readBool(data, "fahrenheit", s.fahrenheit) ||
       !readInt(data, "bedStart", 0, 23, s.bedStart) ||

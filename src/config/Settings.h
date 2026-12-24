@@ -12,6 +12,12 @@ struct SettingsData
   uint32_t accent = 0x8a4dff; // used when albumColors is off
   uint32_t warm = 0xff9f5a;
   bool fullCover = false;
+  int rug = 1; // as in Room::Rug, Room::Plant and Room::Poster, 0 means none
+  int plant = 1;
+  int poster = 1;
+  bool holidays = true;
+  int birthMonth = 0; // 1 to 12, or 0 when not set
+  int birthDay = 1;
   bool clock24 = false;
   bool fahrenheit = false;
   int bedStart = 22; // hours, the same number twice means no bedtime

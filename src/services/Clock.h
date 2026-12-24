@@ -8,6 +8,8 @@ struct Now
   int hour;
   int minute;
   int day; // days since 1970, local time
+  int month;      // 1 to 12
+  int dayOfMonth; // 1 to 31
 };
 
 void begin();

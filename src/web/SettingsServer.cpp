@@ -8,6 +8,7 @@
 
 #include "config/Settings.h"
 #include "services/DataWorker.h"
+#include "ui/PetBrain.h"
 #include "ui/Screen.h"
 
 #define Serial Serial0
@@ -125,6 +126,22 @@ void tryWeather()
   server.send(204);
 }
 
+void askPet()
+{
+  if (!allowed(true))
+  {
+    return;
+  }
+  const String number = server.arg("plain");
+  if (number.length() != 1 || number[0] < '2' || number[0] > '5')
+  {
+    server.send(400, "text/plain", "He does not know that one");
+    return;
+  }
+  PetBrain::ask(static_cast<Room::Action>(number[0] - '0'));
+  server.send(204);
+}
+
 void serverTask(void *)
 {
   for (;;)
@@ -157,6 +174,7 @@ void SettingsServer::begin()
   server.on("/api/settings", HTTP_POST, saveSettings);
   server.on("/api/screen", HTTP_GET, sendPicture);
   server.on("/api/weather", HTTP_POST, tryWeather);
+  server.on("/api/ask", HTTP_POST, askPet);
   server.onNotFound([]() { server.send(404, "text/plain", "Not found"); });
   server.begin();
 

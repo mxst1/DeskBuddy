@@ -33,6 +33,7 @@ float petLight = 0.3f;
 // Set once per room redraw.
 Color accent, warm, ambient;
 float day = 1.0f;
+bool stereoGlow = false; // at night the light map holds the stereo's glow instead of sunlight
 
 // ---------- color ----------
 inline int channel(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : static_cast<int>(v); }
@@ -69,12 +70,13 @@ Color lit(Color c, int x, int y)
   const float lamp = (packed & 7) / 7.0f;
   const float neon = (packed >> 3 & 7) / 7.0f * 0.75f;
   static constexpr float Sun[4] = {0, 0.15f, 0.34f, 0};
-  const float sun = Sun[packed >> 6];
+  const float sun = stereoGlow ? 0 : Sun[packed >> 6];
+  const float glow = stereoGlow ? (packed >> 6) / 3.0f / 255.0f : 0;
   const float r = red(c), g = green(c), b = blue(c);
   return rgb(
-      r * red(ambient) / 255.0f + r * lamp * 0.78f + red(accent) * neon + r * sun * 0.5f,
-      g * green(ambient) / 255.0f + g * lamp * 0.5f + green(accent) * neon + g * sun * 0.42f,
-      b * blue(ambient) / 255.0f + b * lamp * 0.22f + blue(accent) * neon + b * sun * 0.2f);
+      r * red(ambient) / 255.0f + r * lamp * 0.78f + red(accent) * neon + r * sun * 0.5f + r * glow * red(warm) * 0.95f,
+      g * green(ambient) / 255.0f + g * lamp * 0.5f + green(accent) * neon + g * sun * 0.42f + g * glow * green(warm) * 0.85f,
+      b * blue(ambient) / 255.0f + b * lamp * 0.22f + blue(accent) * neon + b * sun * 0.2f + b * glow * blue(warm) * 0.7f);
 }
 
 inline void px(int x, int y, Color c)
@@ -183,6 +185,8 @@ void skyColors(float hour, Room::Sky sky, Color &top, Color &bottom)
 
 void buildLightMap(const Room::State &s, bool lampOn)
 {
+  stereoGlow = day <= 0.5f;
+  const float power = (s.music == Room::Music::None ? 0.55f : 1.0f) * std::min(1.0f, (1 - day) * 1.3f);
   const bool sunny = day > 0.5f && (s.sky == Room::Sky::Sun || s.sky == Room::Sky::Cloud);
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++)
@@ -196,10 +200,298 @@ void buildLightMap(const Room::State &s, bool lampOn)
         const float u = x - (y - 89) * 0.7f;
         if (u > 30 && u < 90 && fabsf(u - 60) > 2) sun = s.sky == Room::Sky::Sun ? 2 : 1;
       }
+      if (stereoGlow && x > 84 && y > 40)
+      {
+        // a pool on the floor, light on the record, and a little on the cover
+        const float pool = 1 - hypotf((x - 150) * 0.55f, (y - 113) * 2.4f) / 34;
+        const float record = 0.95f - hypotf((x - 126) * 0.9f, (y - 76) * 1.2f) / 28;
+        const float cover = 0.7f - hypotf((x - 172) * 0.7f, (y - 70) * 0.8f) / 46;
+        sun = std::min(3, std::max(0, floorI(std::max({pool, record, cover}) * power * 3 + bayer(x, y))));
+      }
       const int a = std::min(7, floorI(lamp * 7 + bayer(x, y)));
       const int b = std::min(7, floorI(neon * 7 + bayer(x, y)));
       lightMap[y * W + x] = a | b << 3 | sun << 6;
     }
+}
+
+// ---------- decorations ----------
+void drawRug(Room::Rug rug)
+{
+  if (rug == Room::Rug::None) return;
+  for (int y = -8; y <= 8; y++)
+    for (int x = -46; x <= 46; x++)
+    {
+      if (rug == Room::Rug::Round)
+      {
+        const float q = (x * x) / (46.0f * 46.0f) + (y * y) / 64.0f;
+        if (q <= 1) px(62 + x, 110 + y, q > 0.84f ? mix(warm, 0, 0.12f) : q > 0.62f ? 0xfff1e2 : q > 0.5f ? mix(accent, 0, 0.1f) : mix(accent, 0xffffff, 0.12f));
+        continue;
+      }
+      const float half = 40 + y * 0.6f; // wider at the front
+      if (fabsf(static_cast<float>(x)) > half) continue;
+      const int across = floorI((x / half + 1) * 5.99f);
+      const bool border = fabsf(static_cast<float>(x)) > half - 2 || abs(y) == 8;
+      Color c;
+      if (rug == Room::Rug::Striped)
+      {
+        const Color stripes[4] = {mix(accent, 0xffffff, 0.12f), 0xfff1e2, mix(warm, 0, 0.1f), mix(accent, 0, 0.15f)};
+        c = stripes[(across + 4) % 4];
+      }
+      else c = (across + (y + 8) / 4) % 2 ? 0xfff1e2 : mix(accent, 0, 0.08f);
+      px(62 + x, 110 + y, border ? mix(warm, 0, 0.2f) : c);
+    }
+}
+
+void drawPlant(Room::Plant plant)
+{
+  using Room::Plant;
+  if (plant == Plant::None) return;
+  constexpr Color Leaf[2] = {0x3f8f5a, 0x5cb56a};
+  if (plant == Plant::Leafy)
+  {
+    static constexpr int Leaves[5][3] = {{90, 84, 0}, {104, 82, 1}, {92, 76, 1}, {101, 75, 0}, {97, 71, 1}};
+    for (const auto &l : Leaves)
+    {
+      line(97, 100, l[0], l[1], Leaf[l[2]]);
+      oval(l[0], l[1], 3, 4.4f, Leaf[l[2]]);
+      line(l[0], l[1] - 3, l[0], l[1] + 3, mix(Leaf[l[2]], 0, 0.22f));
+    }
+  }
+  if (plant == Plant::Cactus)
+  {
+    for (int y = 78; y < 100; y++)
+      for (int x = 94; x < 101; x++)
+        if (y > 79 || (x > 95 && x < 99)) px(x, y, x % 3 == 0 ? 0x3f8f5a : 0x5cb56a);
+    box(89, 85, 3, 7, Leaf[1]);
+    box(89, 90, 6, 3, Leaf[0]);
+    box(102, 82, 3, 7, Leaf[1]);
+    box(100, 87, 5, 3, Leaf[0]);
+    box(96, 75, 3, 3, 0xff7fa8);
+    px(97, 74, 0xffd0de);
+  }
+  if (plant == Plant::Sunflower)
+  {
+    line(97, 100, 97, 80, Leaf[0]);
+    line(98, 100, 98, 80, Leaf[1]);
+    oval(92, 93, 4, 1.6f, Leaf[1]);
+    oval(103, 90, 4, 1.6f, Leaf[0]);
+    for (int i = 0; i < 10; i++) oval(97.5f + cosf(i * 0.628f) * 5.2f, 76.5f + sinf(i * 0.628f) * 5.2f, 2.3f, 2.3f, i % 2 ? 0xffd23f : 0xffb52e);
+    oval(97.5f, 76.5f, 4, 4, 0x6b3f22);
+    oval(97.5f, 76.5f, 2, 2, 0x8a5535);
+  }
+  box(92, 99, 11, 2, 0xf3e6dc);
+  for (int y = 0; y < 11; y++) box(93 + y / 5, 101 + y, 9 - y / 5 * 2, 1, y < 2 ? 0xcbb6ac : 0xe9d8cd);
+}
+
+void drawPoster(Room::Poster poster)
+{
+  using Room::Poster;
+  if (poster == Poster::None) return;
+  constexpr int left = 1, top = 10, width = 12, height = 18;
+  box(left - 1, top - 1, width + 2, height + 2, poster == Poster::Heartbeat ? 0x3a3444 : 0xf6ead9);
+  for (int y = 0; y < height; y++)
+    for (int x = 0; x < width; x++)
+    {
+      Color c = 0;
+      if (poster == Poster::Mountains)
+      {
+        c = y < 6 ? 0xffb37a : 0xff8f70;
+        if ((x - 8) * (x - 8) + (y - 5) * (y - 5) < 6) c = 0xfff0b8;
+        if (y > 7 + abs(x - 4)) c = y < 10 + abs(x - 4) / 2 ? 0xffffff : 0x5b5a9e;
+        if (y > 11 + abs(x - 9) / 2) c = 0x2f8f86;
+      }
+      if (poster == Poster::Planet)
+      {
+        c = noise(x, y) > 0.93f ? 0xffffff : 0x1d1b4a;
+        if ((x - 6) * (x - 6) + (y - 8) * (y - 8) < 14) c = y < 8 ? 0xffb45c : 0xf0673a;
+        if (abs((y - 8) * 3 + (x - 6)) < 2 && (x < 4 || x > 8 || y > 8)) c = 0xffe9b0;
+      }
+      if (poster == Poster::Heartbeat)
+      {
+        static constexpr int8_t Beat[width] = {10, 10, 10, 9, 10, 5, 2, 14, 11, 10, 10, 10};
+        const int here = Beat[x], next = Beat[std::min(x + 1, width - 1)];
+        c = y >= std::min(here, next) && y <= std::max(here, next) ? 0xe5352b : 0xfff6ee;
+      }
+      px(left + x, top + y, c);
+    }
+}
+
+// Where the string of lights hangs.
+int garland(int x) { return 1 + roundI(5 * sinf((x % 25) / 25.0f * Pi)); }
+
+void drawHoliday(Room::Holiday holiday)
+{
+  using Room::Holiday;
+  if (holiday == Holiday::None) return;
+  for (int x = 0; x < W; x++) px(x, garland(x), 0x2f4a3a);
+
+  if (holiday == Holiday::Winter)
+  {
+    box(24, 103, 4, 7, 0x6b4027);
+    static constexpr int Tiers[3][3] = {{74, 86, 6}, {81, 95, 9}, {89, 105, 12}};
+    for (int i = 2; i >= 0; i--)
+      for (int y = Tiers[i][0]; y < Tiers[i][1]; y++)
+      {
+        const int half = roundI(static_cast<float>(Tiers[i][2]) * (y - Tiers[i][0] + 1) / (Tiers[i][1] - Tiers[i][0]));
+        for (int x = -half; x <= half; x++)
+          px(26 + x, y, y == Tiers[i][1] - 1 ? 0x1f5e40 : x > half / 3 ? 0x2b7a4e : (x + y) % 5 == 0 ? 0x58b97a : 0x3a9a62);
+      }
+    box(15, 105, 8, 7, 0xd94a55);
+    box(18, 105, 2, 7, 0xffe08a);
+    box(17, 104, 4, 1, 0xffe08a);
+    box(31, 107, 7, 5, 0x5b74e0);
+    box(34, 107, 1, 5, 0xffffff);
+  }
+  if (holiday == Holiday::Halloween)
+  {
+    for (int n = 0; n < 2; n++)
+    {
+      const int cx = n ? 36 : 23, cy = n ? 109 : 105, a = n ? 5 : 9, b = n ? 4 : 7;
+      box(cx, cy - b - 2, 2, 3, 0x4c7a3a);
+      for (int y = -b; y <= b; y++)
+        for (int x = -a; x <= a; x++)
+          if ((x * x) / (a * a + 1.0f) + (y * y) / (b * b + 1.0f) <= 1) px(cx + x, cy + y, abs(x) % 4 == 3 ? 0xc9561a : y < -b / 2 ? 0xffa049 : 0xf07f26);
+    }
+  }
+  if (holiday == Holiday::Birthday)
+  {
+    static constexpr int Balloons[2][3] = {{18, 72, 0xff6b95}, {33, 66, 0x5bb8ff}};
+    for (const auto &q : Balloons)
+    {
+      line(q[0], q[1] + 7, 26, 100, 0xf3e6dc);
+      oval(q[0], q[1], 5, 6, q[2]);
+      box(q[0] - 2, q[1] - 3, 2, 2, 0xffffff);
+    }
+    box(15, 99, 23, 2, 0xc98a5c);
+    box(17, 101, 2, 11, 0x8a5535);
+    box(34, 101, 2, 11, 0x8a5535);
+    box(18, 91, 17, 8, 0xfff1e2);
+    box(18, 94, 17, 2, 0xff9db0);
+    for (int x = 18; x < 35; x++) box(x, 90, 1, 2 + (x % 4 == 1) + (x % 4 == 2), 0xff6b95);
+    for (int x : {21, 26, 31}) box(x, 86, 1, 4, 0x5bb8ff);
+  }
+}
+
+// The parts of the holidays that blink and flicker.
+void drawHolidayLights(Room::Holiday holiday, uint32_t f)
+{
+  using Room::Holiday;
+  if (holiday == Holiday::None) return;
+  static constexpr Color Bulbs[4][4] = {
+      {}, {0xff5a5a, 0xffd23f, 0x5fe08a, 0x6fb4ff}, {0xff8a2b, 0xa86bff, 0xff8a2b, 0x8be04e}, {0xff6b95, 0xffd23f, 0x5bb8ff, 0xb78bff}};
+  const Color *bulbs = Bulbs[static_cast<int>(holiday)];
+  const int beat = f / 8;
+  for (int i = 0; i < 25; i++)
+  {
+    const int x = 4 + i * 8, y = garland(x) + 1;
+    const bool on = (i + beat) % 3 != 0;
+    box(x, y, 2, 3, on ? bulbs[i % 4] : mix(bulbs[i % 4], 0x1a1030, 0.55f));
+    if (on) px(x, y, mix(bulbs[i % 4], 0xffffff, 0.65f));
+  }
+  if (holiday == Holiday::Winter)
+  {
+    static constexpr int Spots[10][2] = {{26, 80}, {23, 84}, {29, 86}, {21, 91}, {27, 90}, {32, 94}, {18, 100}, {24, 99}, {30, 101}, {35, 103}};
+    for (int i = 0; i < 10; i++)
+    {
+      const bool on = (i + beat) % 4 != 0;
+      box(Spots[i][0], Spots[i][1], 2, 2, on ? bulbs[i % 4] : mix(bulbs[i % 4], 0x123020, 0.6f));
+    }
+    const Color star = beat % 4 ? 0xffe98a : 0xffffff;
+    box(25, 71, 3, 3, star);
+    box(26, 69, 1, 7, star);
+    box(23, 72, 7, 1, star);
+  }
+  if (holiday == Holiday::Halloween)
+  {
+    const Color fire = noise(f / 2, 5) > 0.35f ? 0xffe27a : 0xffb52e;
+    for (int side : {-1, 1})
+    {
+      box(23 + side * 4 - 1, 102, 3, 2, fire);
+      px(23 + side * 4, 101, fire);
+      px(36 + side * 2, 108, fire);
+    }
+    box(18, 107, 11, 1, fire);
+    box(19, 108, 9, 1, fire);
+    box(21, 107, 1, 1, 0xf07f26);
+    box(25, 108, 1, 1, 0xf07f26);
+    box(34, 110, 5, 1, fire);
+  }
+  if (holiday == Holiday::Birthday)
+    for (int x : {21, 26, 31})
+    {
+      const int sway = noise(x, f / 2) > 0.6f;
+      px(x, 85, 0xff9f5a);
+      px(x, 84, 0xffe27a);
+      px(x + sway, 83, 0xffe27a);
+    }
+}
+
+// ---------- rare visitors ----------
+void drawSurprise(const Room::State &s, uint32_t f)
+{
+  using Room::Surprise;
+  const int t = s.surpriseTime;
+  if (s.surprise == Surprise::ShootingStar)
+    for (int i = 0; i < 9; i++) px(86 - t * 5 + i * 2, 13 + t * 2 - i, i < 2 ? 0xffffff : mix(0xffffff, 0x2a3570, i / 9.0f));
+  if (s.surprise == Surprise::Plane)
+  {
+    const int x = 22 + t * 3 / 4, y = 24 - t / 14;
+    const Color body = daylight(s.skyHour) > 0.4f ? 0xffffff : 0xb9c2e6;
+    for (int i = 2; i < 16; i += 2) px(x - i, y + 1 + i / 9, mix(body, 0x8a94c0, i / 16.0f));
+    box(x, y, 9, 2, body);
+    box(x, y - 2, 2, 2, body);
+    box(x + 3, y + 2, 3, 1, mix(body, 0, 0.25f));
+    if (f % 8 < 3) px(x + 4, y + 3, 0xff4a4a);
+  }
+  if (s.surprise == Surprise::Balloon)
+  {
+    const float x = 100 - t * 0.21f;
+    const int y = 23 + roundI(sinf(t * 0.05f) * 2);
+    for (int v = -7; v <= 6; v++)
+    {
+      const float half = v < 1 ? sqrtf(49.0f - v * v) : 7 - v * 0.9f;
+      for (int u = -static_cast<int>(half); u <= half; u++) px(static_cast<int>(x) + u, y + v, (u + 9) / 3 % 2 ? 0xff5a4d : 0xffd23f);
+    }
+    box(static_cast<int>(x) - 1, y + 9, 3, 3, 0x8a5535);
+    px(static_cast<int>(x) - 1, y + 8, 0xf3e6dc);
+    px(static_cast<int>(x) + 1, y + 8, 0xf3e6dc);
+  }
+  if (s.surprise == Surprise::Ufo)
+  {
+    const int x = t < 40 ? 20 + t : t < 90 ? 60 + 0 : 60 + (t - 90) * 3, y = 20 + roundI(sinf(t * 0.25f) * 1.5f);
+    if (t > 48 && t < 84)
+      for (int v = 0; v < 18; v++)
+        for (int u = -2 - v / 4; u <= 2 + v / 4; u++)
+          if (bayer(u & 3, (v + t) & 3) < 0.45f) px(x + 12 + u, y + 3 + v, 0x9dffb8);
+    oval(x + 12, y - 1, 4, 3, 0x9fe8ff);
+    oval(x + 12, y + 1, 9, 2, 0xb8bfd6);
+    for (int i = 0; i < 4; i++) px(x + 6 + i * 4, y + 1, (i + t / 3) % 3 ? 0x6b7299 : 0xffe27a);
+  }
+}
+
+// A cat that is not yours sits on the windowsill for a while.
+void drawSillCat(const Room::State &s, uint32_t f)
+{
+  const int t = s.surpriseTime, rise = std::max(0, 11 - t) + std::max(0, t - 439);
+  if (rise > 11) return;
+  clip = {60, 9, 94, 63};
+  constexpr Color Fur = 0x2a2536, Light = 0x453d57;
+  const int x = 82, y = 52 + rise;
+  oval(x + 4, y + 8, 5, 5.4f, Fur);
+  oval(x + 4, y + 1, 4.4f, 4, Fur);
+  for (int side : {-1, 1})
+  {
+    box(x + 4 + side * 3, y - 4, 1, 1, Fur);
+    box(x + 3 + side * 3, y - 3, 3, 2, Fur);
+  }
+  oval(x + 3, y + 9, 1.6f, 3, Light);
+  const bool blink = t % 50 > 46;
+  const int look = t / 60 % 2;
+  for (int side : {0, 1}) box(x + 2 + side * 3 + look, y + 1, 1, blink ? 1 : 2, blink ? Light : 0xffe27a);
+  px(x + 4 + look, y + 3, 0xff9db0);
+  const int tail = roundI(sinf(f * 0.18f) * 2);
+  line(x + 8, y + 11, x + 11, y + 9 + tail, Fur);
+  clip = Everything;
 }
 
 // ---------- the still parts, redrawn when the song, weather or time changes ----------
@@ -243,13 +535,7 @@ void drawRoom(const Room::State &s)
     }
   }
 
-  // rug
-  for (int y = -8; y <= 8; y++)
-    for (int x = -46; x <= 46; x++)
-    {
-      const float q = (x * x) / (46.0f * 46.0f) + (y * y) / 64.0f;
-      if (q <= 1) px(62 + x, 110 + y, q > 0.84f ? mix(warm, 0, 0.12f) : q > 0.62f ? 0xfff1e2 : q > 0.5f ? mix(accent, 0, 0.1f) : mix(accent, 0xffffff, 0.12f));
-    }
+  drawRug(s.rug);
 
   // window
   box(23, 6, 74, 57, 0xfff4e6);
@@ -291,17 +577,8 @@ void drawRoom(const Room::State &s)
   box(8, 49, 1, 58, 0x4d3a4a);
   oval(8, 108, 7, 2, 0x4d3a4a);
 
-  // plant
-  static constexpr Color Leaf[2] = {0x3f8f5a, 0x5cb56a};
-  static constexpr int Leaves[5][3] = {{90, 84, 0}, {104, 82, 1}, {92, 76, 1}, {101, 75, 0}, {97, 71, 1}};
-  for (const auto &l : Leaves)
-  {
-    line(97, 100, l[0], l[1], Leaf[l[2]]);
-    oval(l[0], l[1], 3, 4.4f, Leaf[l[2]]);
-    line(l[0], l[1] - 3, l[0], l[1] + 3, mix(Leaf[l[2]], 0, 0.22f));
-  }
-  box(92, 99, 11, 2, 0xf3e6dc);
-  for (int y = 0; y < 11; y++) box(93 + y / 5, 101 + y, 9 - y / 5 * 2, 1, y < 2 ? 0xcbb6ac : 0xe9d8cd);
+  drawPlant(s.plant);
+  drawPoster(s.poster);
 
   // weather display
   box(104, 39, 43, 27, 0x2b2233);
@@ -328,6 +605,17 @@ void drawRoom(const Room::State &s)
   box(105, 77, 43, 1, 0xc98a5c);
   for (int y = 0; y < 10; y++) box(107 + (9 - y) / 3, 67 + y, 39 - (9 - y) / 3 * 2, 1, 0xe6d5c6);
   box(140, 79, 3, 2, s.music == Music::Playing ? 0x7dff9a : 0xff7a5c);
+  drawHoliday(s.holiday);
+  if (stereoGlow && on)
+  {
+    // the display lights up its own frame
+    shade = Shade::None;
+    const Color rim = mix(warm, 0x3a2030, 0.45f);
+    box(107, 86, 86, 1, rim);
+    box(107, 108, 86, 1, rim);
+    box(106, 87, 1, 21, rim);
+    box(193, 87, 1, 21, rim);
+  }
   shade = Shade::None;
   buf = out;
 }
@@ -375,6 +663,16 @@ void drawWeather(const Room::State &s, uint32_t f)
     const float x = 26 + fmodf(noise(i, 7) * 96 + f / (9 + i * 3), 96) - 14, y = 15 + noise(i, 5) * 15;
     for (const auto &p : Puffs) oval(x + p[0], y + p[1], p[2], p[2] * 0.5f, i % 2 ? cloud : mix(cloud, a, 0.2f));
   }
+
+  drawSurprise(s, f);
+  if (s.holiday == Room::Holiday::Halloween && d < 0.5f)
+    for (int i = 0; i < 3; i++)
+    {
+      const int x = 26 + static_cast<int>(f * (2 + i) / 4 + i * 31) % 84 - 8, y = 18 + i * 6 + roundI(sinf(f * 0.2f + i * 2) * 3);
+      const int flap = (f / 2 + i) % 2;
+      box(x, y, 2, 2, 0x120c1e);
+      for (int side : {-1, 1}) line(x + side * 2, y, x + side * 4, y - 1 + flap * 2, 0x120c1e);
+    }
 
   // two rows of buildings, with lights on in the near ones
   const Color rows[2] = {mix(b, 0x3a3f78, 0.45f), mix(mix(b, 0x20254f, 0.78f), 0x6b7299, d * 0.45f)};
@@ -517,7 +815,8 @@ void drawRecord(const Room::State &s, uint32_t f)
   constexpr int cx = 123, cy = 72;
   shade = Shade::Lit;
   oval(cx, cy + 1, 14.5f, 5, 0x8d7b70);
-  if (s.music != Room::Music::None)
+  const bool empty = s.pose.carry == Room::Carry::Record;
+  if (s.music != Room::Music::None && !empty)
   {
     oval(cx, cy, 14, 4.6f, 0x1b1522);
     const float a = playing ? fmodf(f * 0.55f, 2 * Pi) : 0.6f;
@@ -537,7 +836,7 @@ void drawRecord(const Room::State &s, uint32_t f)
     px(cx, cy, 0xffffff);
   }
   oval(142, 69, 2, 1.4f, 0x6d6070);
-  if (playing) line(141, 68, 131, 73, 0xffffff);
+  if (playing && !empty) line(141, 68, 131, 73, 0xffffff);
   else line(142, 68, 143, 75, 0xffffff);
   shade = Shade::None;
 }
@@ -636,9 +935,15 @@ void drawPet(const Room::State &s, uint32_t f)
   const Pet kind = s.pet;
   const Body &body = Bodies[static_cast<int>(kind)];
   const Palette &G = body.colors;
-  constexpr int cx = 62, ground = 110;
+  using Room::Action;
+  using Room::Carry;
+  const Room::Pose &pose = s.pose;
+  const int cx = pose.x, ground = pose.ground;
+  const bool busy = pose.action != Action::Stand;
+  const bool walking = pose.action == Action::Walk, back = pose.action == Action::Window, sitting = pose.action == Action::Sit;
+  const bool reaching = pose.carry != Carry::Nothing || pose.action == Action::Record;
   constexpr Color White = 0xffffff;
-  const Mood mood = s.music == Music::Playing ? Mood::Dance : s.music == Music::Paused ? Mood::Chill : s.bedtime ? Mood::Sleep : Mood::Idle;
+  const Mood mood = busy ? Mood::Idle : s.music == Music::Playing ? Mood::Dance : s.music == Music::Paused ? Mood::Chill : s.bedtime ? Mood::Sleep : Mood::Idle;
   const bool dance = mood == Mood::Dance, sleep = mood == Mood::Sleep;
   const int k = static_cast<int>(f % 1000000), i = k % 8;
 
@@ -647,11 +952,11 @@ void drawPet(const Room::State &s, uint32_t f)
   static constexpr int8_t Lag[] = {-2, -1, 1, 2, 2, 1, -1, -2};
   static constexpr int8_t ArmUp[] = {-10, -7, -2, 3, 6, 3, -2, -7};
   static constexpr int8_t Glance[] = {0, 0, 0, 2, 2, 2, 0, -2, -2, 0};
-  const int bob = dance ? Bob[i] : 0, sway = dance ? Sway[i] : 0, lag = dance ? Lag[i] : 0, droop = sleep ? 3 : 0;
+  const int bob = dance ? Bob[i] : walking ? -(k % 4 < 2) : 0, sway = dance ? Sway[i] : 0, lag = dance ? Lag[i] : 0, droop = sleep ? 3 : 0;
   const int breath = sleep ? roundI(sinf(k * 0.16f)) : dance ? (i % 4 == 0 ? 1 : 0) : roundI(sinf(k * 0.22f) * 0.6f);
   const int a = body.a + (breath > 0), b = body.b - (breath > 0);
   const int x = cx + sway;
-  const int y = ground - 3 - b + bob + (sleep ? 2 : 0) - (kind == Pet::Ghost && !sleep ? 4 + roundI(sinf(k * 0.18f) * 2) : 0);
+  const int y = ground - 3 - b + bob + (sleep ? 2 : sitting ? 4 : 0) - (kind == Pet::Ghost && !sleep ? 4 + roundI(sinf(k * 0.18f) * 2) : 0);
   const int feetSway = roundI(sway / 3.0f), shadowSway = roundI(sway / 2.0f);
 
   // shadow
@@ -733,7 +1038,7 @@ void drawPet(const Room::State &s, uint32_t f)
   if (kind == Pet::Robot)
     for (int side : {-1, 1})
     {
-      const int fx = cx + side * 11 + feetSway;
+      const int fx = cx + side * (sitting ? 13 : 11) + feetSway;
       box(fx - 8, ground - 4, 17, 8, G.edge);
       box(fx - 7, ground - 3, 15, 3, G.low);
       for (int t = 0; t < 4; t++) box(fx - 6 + t * 4, ground + 1, 2, 2, G.top);
@@ -741,12 +1046,13 @@ void drawPet(const Room::State &s, uint32_t f)
   else if (kind != Pet::Ghost)
     for (int side : {-1, 1})
     {
-      const int lift = dance && (i < 4 ? side < 0 : side > 0) && bob < -1 ? -2 : 0;
+      if (sitting) continue; // drawn in front of him later
+      const int lift = (dance && (i < 4 ? side < 0 : side > 0) && bob < -1) || (walking && k / 2 % 2 == (side > 0)) ? -2 : 0;
       blob(cx + side * 10 + feetSway, ground + lift, 8, 4, 2.2f, G.edge, [&](int, int v) { return v < 0 ? G.mid : G.low; });
     }
   if (!dance)
     for (int side : {-1, 1})
-      blob(x + side * (kind == Pet::Ghost ? a - 1 : a), y + (kind == Pet::Axolotl ? 9 : 6), 5, kind == Pet::Ghost || kind == Pet::Axolotl ? 6 : 9, 2.4f, G.edge, capsule(side));
+      if (!reaching || side < 0) blob(x + side * (kind == Pet::Ghost ? a - 1 : a), y + (kind == Pet::Axolotl ? 9 : 6), 5, kind == Pet::Ghost || kind == Pet::Axolotl ? 6 : 9, 2.4f, G.edge, capsule(side));
 
   // body
   if (kind == Pet::Ghost)
@@ -757,7 +1063,7 @@ void drawPet(const Room::State &s, uint32_t f)
     }
   blob(x, y, a, b, body.n, G.edge, [&](int u, int v) -> Color {
         const float t = (u * 0.35f + v) / b + (bayer(u & 3, v & 3) - 0.5f) * 0.22f;
-        if (kind == Pet::Robot)
+        if (kind == Pet::Robot && !back)
         {
           if (abs(u) <= 17 && v > -13 && v <= 9) return abs(u) == 17 || v == -12 || v == 9 ? G.edge : G.belly;
           return v > 12 && abs(u) < 9 && u % 3 == 0 ? G.edge : t < -0.5f ? G.top : t > 0.6f ? G.low : G.mid;
@@ -768,22 +1074,57 @@ void drawPet(const Room::State &s, uint32_t f)
           if (v < -b + 8 && (abs(u) < 2 || abs(abs(u) - 6) < 2)) return G.low;
           if (abs(u) > a - 7 && (v + 40) % 6 < 2 && v > -4) return G.low;
         }
-        if (v > 1 && (u * u) / 196.0f + ((v - 9) * (v - 9)) / 121.0f < 1) return G.belly;
+        if (!back && v > 1 && (u * u) / 196.0f + ((v - 9) * (v - 9)) / 121.0f < 1) return G.belly;
         return t < -0.62f ? G.top : t > 0.52f ? G.low : G.mid; }, true, kind == Pet::Ghost ? 3 : 99);
 
-  if (dance)
-    for (int side : {-1, 1})
-    {
-      const int up = ArmUp[(i + (side < 0 ? 0 : 4)) % 8];
+  const auto raisedArm = [&](int side, int up) {
       for (int layer = 0; layer < 2; layer++)
         for (int t = 2; t <= 9; t++)
           blob(roundI(x + side * (a - 2 + t * 0.95f)), roundI(y + 3 + up * t / 8.0f), 4 - layer, 4 - layer, 2, G.edge, solid(layer ? G.mid : G.edge), false);
       blob(x + side * (a + 7), roundI(y + 2 + up * 9 / 8.0f), 2, 2, 2, G.edge, solid(G.top), false);
+  };
+  if (dance)
+    for (int side : {-1, 1}) raisedArm(side, ArmUp[(i + (side < 0 ? 0 : 4)) % 8]);
+  if (reaching)
+  {
+    const int up = pose.action == Action::Record ? -8 : pose.action == Action::Water ? -13 : -4;
+    const int hx = x + a + 7, hy = y + 2 + up * 9 / 8;
+    if (pose.carry != Carry::Record) raisedArm(1, up); // the hand goes in front of a record, but behind the can
+    if (pose.carry == Carry::Record)
+    {
+      oval(hx + 1, hy - 7, 6.4f, 6.4f, 0x1b1522);
+      oval(hx + 1, hy - 7, 4.3f, 4.3f, 0x3a3347);
+      oval(hx + 1, hy - 7, 3.4f, 3.4f, 0x1b1522);
+      oval(hx + 1, hy - 7, 2, 2, accent);
+      px(hx + 1, hy - 7, White);
+      raisedArm(1, up);
+    }
+    if (pose.carry == Carry::Can)
+    {
+      const bool pouring = pose.action == Action::Water;
+      box(hx - 3, hy - 8, 8, 7, 0x5b8fd6);
+      box(hx - 3, hy - 8, 8, 1, 0x8fb8f0);
+      box(hx - 2, hy - 11, 6, 1, 0x3f6cb0);
+      box(hx - 2, hy - 11, 1, 3, 0x3f6cb0);
+      box(hx + 3, hy - 11, 1, 3, 0x3f6cb0);
+      line(hx + 5, hy - 4, hx + 10, hy - 8, 0x5b8fd6);
+      box(hx + 9, hy - 10, 2, 3, 0x8fb8f0);
+      if (pouring && pose.time > 6)
+        for (int j = 0; j < 5; j++) px(hx + 11 + j % 3, hy - 8 + (pose.time * 2 + j * 5) % 16, 0x9fd8ff);
+    }
+  }
+  if (sitting && kind != Pet::Robot && kind != Pet::Ghost)
+    for (int side : {-1, 1})
+    {
+      const int tap = k / 6 % 7 == (side > 0 ? 1 : 2);
+      blob(cx + side * 12, ground - tap, 6, 5, 2.2f, G.edge, [&](int u, int v) { return u * u + v * v < 9 ? G.belly : G.mid; });
     }
 
   // face
-  const int look = mood == Mood::Idle ? Glance[k / 9 % 10] : 0, ey = y - 5;
+  const int look = walking ? pose.facing * 3 : reaching ? 3 : mood == Mood::Idle ? Glance[k / 9 % 10] : 0, ey = y - 5;
   const bool blink = sleep || k % 43 > 40;
+  if (!back)
+  {
   for (int side : {-1, 1})
   {
     const int u = x + side * 9 + look - 2;
@@ -840,6 +1181,8 @@ void drawPet(const Room::State &s, uint32_t f)
     }
   }
 
+  }
+
   // what he wears
   const int top = y - b;
   const auto dome = [&](int row) { const float q = (9 - row) / 10.0f; return roundI(sqrtf(1 - q * q) * 15); };
@@ -873,6 +1216,11 @@ void drawPet(const Room::State &s, uint32_t f)
       box(zx, zy + n - 1, n, 1, c);
     }
   }
+  else if (s.holiday == Room::Holiday::Birthday)
+  {
+    for (int v = 0; v < 15; v++) box(x - v * 2 / 5, top - 12 + v, v * 4 / 5 + 1, 1, v / 3 % 2 ? 0xffd23f : 0xff6b95);
+    oval(x, top - 13, 2, 2, White);
+  }
   else if (s.sky == Sky::Rain || s.sky == Sky::Storm)
   {
     for (int v = 0; v < 10; v++) box(x - dome(v), top - 6 + v, dome(v) * 2 + 1, 1, v < 3 ? 0xffe98a : 0xffc93d);
@@ -888,7 +1236,17 @@ void drawPet(const Room::State &s, uint32_t f)
     box(x + 7, y + 10, 6, 9, 0xff6b6b);
     box(x + 7, y + 17, 6, 2, 0xfff4ee);
   }
-  else if (s.sky == Sky::Sun && s.skyHour > 8 && s.skyHour < 18)
+  else if (s.holiday == Room::Holiday::Winter)
+  {
+    for (int v = 0; v < 13; v++)
+    {
+      const int half = 12 - floorI(v * 0.85f);
+      box(x - half + floorI(v * v * 0.09f), top + 2 - v, half * 2, 1, v % 5 == 4 ? 0xb8323f : 0xe5404d);
+    }
+    box(x - 14, top + 1, 29, 4, White);
+    oval(x + 17, top - 8, 3, 3, White);
+  }
+  else if (s.sky == Sky::Sun && s.skyHour > 8 && s.skyHour < 18 && !back)
   {
     const Color frame = kind == Pet::Robot ? 0xff5a4d : 0x211a2b;
     for (int side : {-1, 1})
@@ -902,6 +1260,17 @@ void drawPet(const Room::State &s, uint32_t f)
     box(x - 4 + look, ey + 1, 9, 1, frame);
   }
   shade = Shade::None;
+
+  // a heart when he is pleased with himself
+  if ((pose.action == Action::Water && pose.time > 34) || (sitting && k % 140 < 14))
+  {
+    const int hx = x - 24, hy = top + 2 - (pose.action == Action::Water ? pose.time - 34 : k % 140) / 2;
+    box(hx, hy, 2, 3, 0xff6b95);
+    box(hx + 3, hy, 2, 3, 0xff6b95);
+    box(hx + 1, hy + 1, 3, 3, 0xff6b95);
+    px(hx + 2, hy + 4, 0xff6b95);
+    px(hx, hy, 0xffd0de);
+  }
 
   // music notes
   if (dance)
@@ -924,9 +1293,14 @@ struct RoomKey
   int bucket;
   Room::Music music;
   Room::Sky sky;
+  Room::Rug rug;
+  Room::Plant plant;
+  Room::Poster poster;
+  Room::Holiday holiday;
   bool operator==(const RoomKey &o) const
   {
-    return accent == o.accent && warm == o.warm && coverVersion == o.coverVersion && bucket == o.bucket && music == o.music && sky == o.sky;
+    return accent == o.accent && warm == o.warm && coverVersion == o.coverVersion && bucket == o.bucket && music == o.music && sky == o.sky &&
+           rug == o.rug && plant == o.plant && poster == o.poster && holiday == o.holiday;
   }
 };
 RoomKey lastKey{};
@@ -945,7 +1319,7 @@ void Room::begin(uint16_t *pixelBuffer, uint16_t *backgroundBuffer, uint8_t *lig
 
 bool Room::draw(const State &s, uint32_t f)
 {
-  const RoomKey key{s.accent, s.warm, s.coverVersion, static_cast<int>(s.skyHour * 12), s.music, s.sky};
+  const RoomKey key{s.accent, s.warm, s.coverVersion, static_cast<int>(s.skyHour * 12), s.music, s.sky, s.rug, s.plant, s.poster, s.holiday};
   const bool redraw = !hasKey || !(key == lastKey);
   if (redraw)
   {
@@ -960,6 +1334,8 @@ bool Room::draw(const State &s, uint32_t f)
   drawWeather(s, f);
   for (int i = 0; i < W * H; i++)
     if (bg[i] != Clear) out[i] = bg[i];
+  if (s.surprise == Surprise::Cat) drawSillCat(s, f);
+  drawHolidayLights(s.holiday, f);
   drawClock(s, f);
   drawTemperature(s);
   drawRecord(s, f);
@@ -1033,6 +1409,8 @@ std::string Room::toFont(const std::string &s)
   }
   return result;
 }
+
+float Room::daylight(float hour) { return ::daylight(hour); }
 
 Room::Sky Room::skyFromCode(int code)
 {

@@ -5,6 +5,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
+#include "PetBrain.h"
 #include "platform/Display.h"
 
 #define Serial Serial0
@@ -135,6 +136,7 @@ bool Screen::begin()
     return false;
   }
   Room::begin(pixels, background, light);
+  PetBrain::seed(esp_random());
   setBrightness(100);
   nextFrameAt = millis();
   return true;
@@ -186,6 +188,7 @@ void Screen::service()
     Room::markAllChanged();
   }
   xSemaphoreTake(pictureMutex, portMAX_DELAY);
+  PetBrain::update(room, frame);
   const bool roomRedrawn = Room::draw(room, frame++);
   xSemaphoreGive(pictureMutex);
   if (largeCover && (roomRedrawn || largeCoverChanged))

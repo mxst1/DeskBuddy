@@ -218,6 +218,23 @@ float skyHour(float hour, float sunrise, float sunset)
   return min(23.99f, 18.3f + (hour - sunset) / (24 - sunset) * 5.7f);
 }
 
+Room::Holiday holidayFor(const Clock::Now &now)
+{
+  if (settings.birthMonth == now.month && settings.birthDay == now.dayOfMonth)
+  {
+    return Room::Holiday::Birthday;
+  }
+  if (settings.holidays && now.month == 12)
+  {
+    return Room::Holiday::Winter;
+  }
+  if (settings.holidays && now.month == 10)
+  {
+    return Room::Holiday::Halloween;
+  }
+  return Room::Holiday::None;
+}
+
 int temperature(float celsius)
 {
   return lroundf(settings.fahrenheit ? celsius * 1.8f + 32 : celsius);
@@ -242,8 +259,12 @@ void updateRoom()
     room.skyHour = skyHour(now.hour + now.minute / 60.0f, currentWeather.sunrise, currentWeather.sunset);
     room.bedtime = settings.isBedtime(now.hour);
     day = now.day;
+    room.holiday = holidayFor(now);
   }
   room.clock24 = settings.clock24;
+  room.rug = static_cast<Room::Rug>(settings.rug);
+  room.plant = static_cast<Room::Plant>(settings.plant);
+  room.poster = static_cast<Room::Poster>(settings.poster);
   room.pet = static_cast<Room::Pet>(settings.pet == SettingsData::DailyPet ? day % Room::PetCount : settings.pet);
   Screen::setBrightness(room.bedtime ? settings.nightBrightness : settings.brightness);
 

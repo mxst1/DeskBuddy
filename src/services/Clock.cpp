@@ -39,5 +39,10 @@ bool Clock::now(Now &result)
   result.day = local / 86400;
   result.hour = local % 86400 / 3600;
   result.minute = local % 3600 / 60;
+
+  struct tm date;
+  gmtime_r(&local, &date);
+  result.month = date.tm_mon + 1;
+  result.dayOfMonth = date.tm_mday;
   return true;
 }
