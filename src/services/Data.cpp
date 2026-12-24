@@ -9,6 +9,7 @@
 
 #include "../../lib/json.hpp"
 #include "Spotify.h"
+#include "platform/Trust.h"
 
 #define Serial Serial0
 
@@ -26,7 +27,7 @@ SpotifyPlayback requestCurrentSong(int &statusCode)
 
   if (!spotifyApiClientConfigured)
   {
-    spotifyApiClient.setInsecure();
+    Trust::requireRealServer(spotifyApiClient);
     spotifyApiClient.setHandshakeTimeout(12);
     spotifyApiClient.setTimeout(5000);
     spotifyApiClientConfigured = true;

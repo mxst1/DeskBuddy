@@ -9,6 +9,7 @@
 
 #include "Spotify.h"
 #include "secrets.h"
+#include "platform/Trust.h"
 
 // Route diagnostics through the board's CH343 UART (COM10).
 #define Serial Serial0
@@ -73,13 +74,7 @@ std::string refreshAccessToken()
 
     WiFiClientSecure client;
 
-    /*
-     * Development setup.
-     *
-     * This skips certificate verification.
-     * Later we can replace this with Spotify's CA certificate.
-     */
-    client.setInsecure();
+    Trust::requireRealServer(client);
     client.setHandshakeTimeout(12);
     client.setTimeout(5000);
 

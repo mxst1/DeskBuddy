@@ -6,6 +6,7 @@
 
 #include "Weather.h"
 #include "config/Settings.h"
+#include "platform/Trust.h"
 
 // Route diagnostics through the board's CH343 UART (COM10).
 #define Serial Serial0
@@ -109,7 +110,7 @@ Weather getCurrentWeather()
     const SettingsData settings = Settings::get();
 
     WiFiClientSecure client;
-    client.setInsecure();
+    Trust::requireRealServer(client);
     client.setHandshakeTimeout(12);
     client.setTimeout(5000);
 

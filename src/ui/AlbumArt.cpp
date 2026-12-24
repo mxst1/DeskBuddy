@@ -12,6 +12,7 @@
 
 #include "AlbumColors.h"
 #include "platform/Network.h"
+#include "platform/Trust.h"
 
 #define Serial Serial0
 
@@ -52,7 +53,7 @@ bool download(const char *url, uint8_t *&outData, size_t &outLength)
   outLength = 0;
 
   WiFiClientSecure client;
-  client.setInsecure();
+  Trust::requireRealServer(client);
   client.setHandshakeTimeout(12);
   client.setTimeout(8000);
 
