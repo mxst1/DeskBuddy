@@ -149,9 +149,20 @@ Song getCurrentSong()
 
 Weather getCurrentWeather()
 {
+    // Kept in .env so your location never ends up in the code.
+    const char *latitude = getenv("DESKBUDDY_LATITUDE");
+    const char *longitude = getenv("DESKBUDDY_LONGITUDE");
+
+    if (!latitude || !longitude)
+    {
+        std::cerr << "Weather location is missing. Set DESKBUDDY_LATITUDE and DESKBUDDY_LONGITUDE." << std::endl;
+        return Weather();
+    }
+
     httplib::Client cli("https://api.open-meteo.com");
 
-    auto res = cli.Get("/v1/forecast?latitude=0&longitude=0&daily=apparent_temperature_min,apparent_temperature_max&hourly=temperature_2m,weather_code&timezone=America%2FChicago");
+    auto res = cli.Get("/v1/forecast?latitude=" + std::string(latitude) + "&longitude=" + longitude +
+                       "&daily=apparent_temperature_min,apparent_temperature_max&hourly=temperature_2m,weather_code&timezone=auto");
 
     if (res && res->status == 200)
     {
