@@ -19,7 +19,26 @@ namespace
 constexpr uint32_t TryWeatherMs = 30000;
 constexpr size_t PictureBytes = Room::Width * Room::Height * sizeof(uint16_t);
 
-WebServer server(80);
+// The server handles one connection at a time. Browsers open a spare one and leave it
+// silent, which would block everyone else for five seconds, so drop it if someone waits.
+class PatientServer : public WebServer
+{
+public:
+  using WebServer::WebServer;
+
+  void dropSilentConnection()
+  {
+    constexpr uint32_t LongestSilenceMs = 80;
+    if (_currentStatus == HC_WAIT_READ && !_currentClient.available() &&
+        millis() - _statusChange > LongestSilenceMs && _server.hasClient())
+    {
+      _currentClient = WiFiClient();
+      _currentStatus = HC_NONE;
+    }
+  }
+};
+
+PatientServer server(80);
 uint16_t *picture = nullptr;
 volatile int triedWeather = -1;
 volatile uint32_t triedAt = 0;
@@ -111,6 +130,7 @@ void serverTask(void *)
   for (;;)
   {
     server.handleClient();
+    server.dropSilentConnection();
     vTaskDelay(pdMS_TO_TICKS(10));
   }
 }
