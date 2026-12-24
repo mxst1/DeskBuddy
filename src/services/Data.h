@@ -1,9 +1,18 @@
-#ifndef DATA_H
-#define DATA_H
-#include <string>
+#pragma once
+
 #include "../models/AppState.h"
 
-Song getCurrentSong();
-Weather getCurrentWeather();
+enum class SpotifyResult
+{
+    Success,
+    NothingPlaying,
+    RequestFailed
+};
 
-#endif // DATA_H
+struct SpotifyPlayback
+{
+    SpotifyResult result = SpotifyResult::RequestFailed;
+    Song song;
+};
+
+SpotifyPlayback getCurrentSong();
